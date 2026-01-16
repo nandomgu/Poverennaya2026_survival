@@ -40,8 +40,10 @@ During embryonic development, neural crest cells contribute to the formation of 
 
 1. The main analysis code is under Rmd/survival.Rmd. utility functions are under R/mlutils_setup.R
 2. **Recommended** Install Docker and pull the image cancerbits/dockr:ml2cellR, which contains the relevant setup and Rstudio environment where the code was performed.
-   '''
+   
+   ```
 docker pull cancerbits/dockr:ml2cellR 
-   '''
+   ```
+
 3. Update the first section of the config.yaml. This will be important expose paths of your computer inside the working container when creating it from the image above.
 4.    
