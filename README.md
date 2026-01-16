@@ -5,14 +5,31 @@ Irina Poverennaya<sup>1</sup>, Aliia Murtazina<sup>2</sup>, Lei Li<sup>3</sup>, 
 
 * Corresponding authors
 
-Affiliations
+# Affiliations
 
-Department of Neuroimmunology, Center for Brain Research, Medical University of Vienna, 1090 Vienna, Austria
+1. **Department of Neuroimmunology**, Center for Brain Research, Medical University of Vienna, 1090 Vienna, Austria  
+2. **Department of Physiology and Pharmacology**, Karolinska Institutet, 17177 Stockholm, Sweden  
+3. **Department of Internal Medicine and Clinical Nutrition**, Institute of Medicine, Centre for Bone and Arthritis Research at the Sahlgrenska Academy, Gothenburg University, Gothenburg, Sweden  
+4. **Stowers Institute for Medical Research**, Kansas City, MO, USA  
+5. **Department of Experimental Biology**, Faculty of Science, Masaryk University, Brno, Czech Republic  
+6. **International Clinical Research Center**, St. Anne’s University Hospital, Brno, Czech Republic  
+7. **Central European Institute of Technology**, Brno University of Technology, Brno, Czech Republic  
+8. **Department of Biomedical Informatics**, Harvard Medical School, Boston, MA, USA  
+9. **IRCM**, Université de Montpellier, ICM, INSERM, 34090 Montpellier, France  
+10. **Aix-Marseille University**, CNRS, UMR 7288, IBDM, Marseille, France  
+11. **Department of Experimental Pediatric Oncology**, University Children's Hospital of Cologne, Cologne, Germany  
+12. **Center for Molecular Medicine Cologne**, Medical Faculty, University of Cologne, Cologne, Germany  
+13. **Department of Molecular Biosciences**, The Wenner-Gren Institute, Stockholm University, 10691 Stockholm, Sweden  
+14. **Department of Pediatric Oncology**, University Hospital Brno and Faculty of Medicine, Masaryk University, Brno, Czech Republic  
+15. **Department of Cell and Molecular Biology**, Karolinska Institutet, 17177 Stockholm, Sweden  
+16. **Department of Microbiology**, NYU Grossman School of Medicine, New York, NY, USA  
+17. **Division of Pathology**, Department of Laboratory Medicine, Karolinska Institutet, Stockholm, Sweden  
+18. **Department of Oncology-Pathology**, Karolinska Institutet, Stockholm, Sweden  
+19. **Childhood Cancer Research Unit**, Department of Women's and Children's Health, Karolinska Institutet, Stockholm, Sweden  
+20. **Altos Labs**, San Diego Institute of Science, San Diego, CA 92101, USA  
+21. **IRMB-PPC**, INM, CHU Montpellier, INSERM, Université de Montpellier, CNRS, 34090 Montpellier, France  
+22. **Department of Cell Biology and Physiology**, University of Kansas Medical Center, Kansas City, Kansas, USA  
+23. **Science for Life Laboratory**, Institute of Medicine, University of Gothenburg, Gothenburg, Sweden  
 
-Department of Physiology and Pharmacology, Karolinska Institutet, 17177 Stockholm, Sweden
-
-Department of Internal Medicine and Clinical Nutrition, Institute of Medicine, Centre for Bone and Arthritis Research at the Sahlgrenska Academy, Gothenburg University, Gothenburg, Sweden
-
-Code written by Luis Fernando Montano-Gutierrez
 
 
