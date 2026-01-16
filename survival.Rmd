@@ -1,0 +1,996 @@
+---
+title: "Poverennaya et al 2025 survival analysis with different cohorts"
+author: "Luis Montano"
+date: '2023-11-14'
+output: html_document
+
+  fig_width: 6
+  fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+
+packages <- c( "simpleCache","DESeq2", "survival", "survminer", "TCGAbiolinks", 
+              "ggfortify", "ggExtra", "gridExtra", "ggforce", "ggrastr", "alluvial", "mltools", "GSVA")
+
+# Function to check, install if necessary, and load packages
+install_and_load <- function(pkg) {
+          if (!require(pkg, character.only = TRUE)) {
+    BiocManager::install(pkg, dependencies = T, update=F)
+    
+          }
+  library(pkg, character.only = TRUE)
+}
+
+# Apply the function to each package
+sapply(packages, install_and_load)
+
+
+
+
+source("R/mlutils_setup.R", encoding="UTF-8") 
+#analysis.version<- config$analysis.version #20250221_mac
+analysis.version="20250711_mac"
+options(future.globals.maxSize = 6 * 10^9)
+
+################################################################################
+#  specific functions
+################################################################################
+
+format.status=Vectorize(function(x) {
+  if(!is.na(x)){if(x=="Alive" || x=="0"){0}else{
+  if(x=="Dead" || x=="1"){1}}}else{NA}
+  }, USE.NAMES=F)
+
+edit.stage23= Vectorize(function(st){
+ if(grepl("Stage 2", st, ignore.case=T) | grepl("Stage 3", st, ignore.case=T)){
+  return("Stage 2-3") 
+ }else{
+   if(grepl("Stage 4s", st, ignore.case=T)){
+   return("Stage 4s")
+     }else{
+return(st)}}}, USE.NAMES=F) 
+
+################################################################################
+# specific colors for this script
+################################################################################
+
+allcolors[["COG.Risk.Group"]]=c( "Undefined"="#0000FF99", "Not High Risk"="#0000FF99", "High Risk"="#FF000099")
+
+allcolors[["MYCN_status"]]=c("Amplified"="#FF000099", "Not Amplified"="#0000FF99", "Unknown"="#CCCCCC")
+
+allcolors[["inss_stage"]]=c("Stage 1"='#fbb4ae',"Stage 2-3"='#b3cde3', "Stage 3"='#b3cde3', "Stage 1-3_4s"='#CCCCCC', "Stage 4"='#ccebc5', "Stage 4s"='#decbe4')
+
+allcolors[["signature.group"]]=c(low="#2171B5", med="#FEAE6B",high="#A50F15" )
+
+```
+
+load marker lists
+```{r}
+
+source(file.path(config$project_root, "./R/gene_signatures.txt"))
+
+### update symbol list for genes to whatever the Seurat standard is
+
+
+
+signatures<- lapply(signatures, Seurat::UpdateSymbolList)
+
+
+```
+
+Load TARGET data (manual)
+
+```{r}
+target.data.path=file.path(config$data_root, "/bulkrna_patients/target/")
+target.data.path2=file.path(config$data_root, "/NB_datasets/TARGET/gdc_download_20250216_130918.719901")
+metadata.target= fread(file.path(config$data_root, "/bulkrna_patients/survival_dataset_target.csv")) %>% as.data.frame %>% col2names(., "File.ID") %>% mutate(sample.id=File.ID)
+
+#provide metadata and path, get 
+assemble.counts=function(mt, pth){
+
+allfiles.intable=mt %>% rownames
+allfiles.indirectory=list.files(pth)
+allfiles.indirectory= allfiles.indirectory[!grepl("MANIFEST|target_counts", allfiles.indirectory)]
+
+##  files shared between both metadata and files
+shared.files=intersect(allfiles.intable, allfiles.indirectory)
+shared.files
+
+count.column="unstranded"
+alltablist=lapply(shared.files, function(ptfile){
+ fcat(ptfile)
+pt.target.counts=list.files(file.path(pth, ptfile), pattern="*augmented_star_gene_counts.tsv")   
+if(length(pt.target.counts)>0){
+table.header=fread(file.path(pth, ptfile, pt.target.counts), nrow=2) %>% colnames 
+table.main0=fread(file.path(pth, ptfile, pt.target.counts), skip=6) %>% as.data.frame  
+## remove duplicated entries and get the right column
+table.main=table.main0[!(table.main0$V2 %>% duplicated),] %>% col2names(., "V2")
+
+colnames(table.main)=table.header
+
+table.main=table.main %>% select(!!sym(count.column)) %>% givecolnames(., 1, ptfile)
+}else{
+  
+table.main<-NULL
+}
+table.main
+}) 
+
+counts.target = alltablist %>% Reduce(condcbind, .)
+list(counts=counts.target, metadata=mt[colnames(counts.target),])
+}
+
+analysis.list=assemble.counts(metadata.)
+
+
+synonym.h2afj=c( "H2AJ", "FLJ10903","MGC921")[c( "H2AJ", "FLJ10903","MGC921") %in% rownames(counts.target)]
+rownames(counts.target)[rownames(counts.target)==synonym.h2afj]="H2AFJ"
+
+#fwrite(counts.target, file=file.path(config$data_root, "bulkrna_patients/target_counts.csv"))
+
+
+standardise.gene.names= function(count.matrix, synonyms, target){
+  which.synonym.present= synonyms[synonyms %in% rownames(count.matrix)]
+rownames(counts.matrix)[rownames(count.matrix)==which.synonym.present]=target
+count.matrix
+}
+
+
+
+```
+
+
+```{r}
+
+#TARGET data from ncnb 2024
+dsname="target.oldpath"
+counts.target<-fread(file=file.path(config$data_root, "bulkrna_patients/target/target_counts.csv"))
+metadata.target= fread(file.path(config$data_root, "/bulkrna_patients/survival_dataset_target.csv")) %>% as.data.frame %>% col2names(., "File.ID") %>% mutate(sample.id=File.ID)
+
+simpleCache(make.cache.name("dataset_list",analysis.version=analysis.version, package.vars(dsname)), {
+targetdata.oldpath<-assemble.counts(metadata.target, target.data.path)
+}, assignToVar="targetdata.oldpath", reload=T)
+
+list2env(targetdata.oldpath, .GlobalEnv)
+
+################################################################################
+# FILTER PATIENTS FOR USE DURING ANALYSIS
+################################################################################
+
+#mt=metadata.target %>% mutate(primary_diagnosis=make.names(primary_diagnosis), #tissue_or_organ_of_origin=make.names(tissue_or_organ_of_origin))
+target.before.filtering=transferplot(so=NULL, df=metadata.target, labelvars = c("primary_diagnosis", "inss_stage", "MYCN_status", "Sample.Type", "tissue_or_organ_of_origin") , colorlist=allcolors, scale=1, width=2, height=6)+ggtitle("Overview of entire dataset")
+
+edit.event.target=Vectorize(function(ev){
+
+  if(ev=="Censored"){
+    return(0)
+  }else{return(1)
+ }},USE.NAMES=F)
+
+
+edit.event.target.2=Vectorize(function(efstime, ostime, firstevent){
+  ##Conditions for 1: 
+  #a) if first event is death and efstime == ostime
+  #b) if first event is not death and if efstime is shorter than ostime 
+
+  if((firstevent=="Death" & efstime==ostime)  || (firstevent!="Death" & efstime < ostime)){
+  return(1)}else{
+    return(0)
+  } }, USE.NAMES=F)
+  
+
+
+  
+fwrite(metadata.target, file=file.path(config$metadata_root, "/bulkrna_patients/metadata_target_old_ready4import.csv"), row.names=T)  
+
+metadata.target2=fread(file=file.path(config$metadata_root, "bulkrna_patients/target_processed/metadata_target_ready4import.csv")) %>% as.data.frame %>% col2names(., "File.ID")
+
+
+mt=metadata.target2 %>% filter(primary_diagnosis=="Neuroblastoma, NOS") %>% mutate(Event_Free_Survival=edit.event.target.2(Event_Free_Survival_Time_in_Days, Overall_Survival_Time_in_Days, First_Event), inss_stage=edit.stage23(inss_stage))
+
+  
+fwrite(mt, file=file.path(config$data_root, "bulkrna_patients/target_processed/metadata_target_filtered_ready4analysis.csv"))  
+
+mt=fread( file=file.path(config$data_root, "bulkrna_patients/target_processed/metadata_target_filtered_ready4analysis.csv")) %>% as.data.frame %>%  col2names(., "File.ID")
+
+counts.target.filtered=counts.target[, rownames(mt)]
+
+fwrite(counts.target.filtered, file=file.path(config$data_root, "bulkrna_patients/target_processed/target_counts_filtered_onlyNB_unstranded.csv")) 
+
+target.after.filtering=transferplot(so=NULL, df=mt, labelvars = c("primary_diagnosis", "inss_stage", "MYCN_status", "Sample.Type", "tissue_or_organ_of_origin") , colorlist=allcolors)+ggtitle("Overview of entire dataset")
+
+
+
+```
+
+load seqc dataset
+```{r loadseqc}
+
+format.seqc.entry=function(x) if(grepl(":", x)){strsplit(x, split="\\: ")[[1]][2]}else{x} 
+get.seqc.field=function(x) if(grepl(":", x)){strsplit(x, split="\\: ")[[1]][1]}else{x} 
+clean.name=Vectorize(function(x) {
+  first.split=strsplit(x, split=" \\[")[[1]][1]
+  
+  if(grepl("SEQC", first.split) ){
+  strsplit(first.split, split="SEQC_")[[1]][2]}else{first.split}}, USE.NAMES=F)
+
+remove.first.row=function(df)
+  df[2:nrow(df), ]
+remove.last.row=function(df)
+  df[1:(nrow(df)-1), ]
+
+
+## import clinical covariates from bioprotocols publication https://bio-protocol.org/exchange/minidetail?type=30&id=9552520
+
+##seqc counts
+
+counts.seqc0=fread(file.path(config$data_root, "bulkrna_patients/seqc/GSE49711_SEQC_NB_MAV_G_log2.20121127.txt")) %>% as.data.frame
+
+
+
+counts.seqc=counts.seqc0[,c(1, 10:(ncol(counts.seqc0)))] 
+newnames=clean.name(colnames(counts.seqc))
+newnames[1]="gene"             
+counts.seqc=  counts.seqc %>% givecolnames(., nms=newnames) 
+counts.seqc=(counts.seqc[!duplicated(counts.seqc[, "gene"]), ] %>% col2names(., "gene"))[, 2:ncol(counts.seqc)]
+
+################################################################################
+#incorporate relevant gene synonyms
+################################################################################
+synonym.ppp1r17=c("GSBS", "C7orf16", "PPP1R17")[c("GSBS", "C7orf16", "PPP1R17") %in% rownames(counts.seqc)]
+synonym.LINC=c("NONHSAG037830.2", "HSALNG0034072", "LINC00682")[c("NONHSAG037830.2", "HSALNG0034072", "LINC00682") %in% rownames(counts.seqc)] 
+synonym.rbfox1= c("HRNBP1","A2BP1","FOX-1","A2BP","2BP1")[ c("HRNBP1","A2BP1","FOX-1","A2BP","2BP1") %in% rownames(counts.seqc)] 
+synonym.cavin1=c("CGL4","PTRF","FKSG13","CAVIN")[c("CGL4","PTRF","FKSG13","CAVIN") %in% rownames(counts.seqc)] 
+synonym.cytor= c("C2orf59","C2ORF59" ,"NCRNA00152","LINC00152","MGC4677" )[c("C2orf59","C2ORF59" ,"NCRNA00152","LINC00152","MGC4677" ) %in% rownames(counts.seqc)] 
+synonym.eva1b=c("FLJ10647","C1orf78","C1ORF78","FAM176B")[c("FLJ10647","C1orf78","C1ORF78","FAM176B") %in% rownames(counts.seqc)] 
+synonym.mir=c("LINC00978","MORRBID","AGD2","AK001796","LncRNA-AWPPH","MIR4435-1HG","NONHSAG028949.2","NONHSAG028940.2","HSALNG0017865","LNCRNA-AWPPH","Lnc-ANAPC1-4"
+,"Lnc-ANAPC1-7"
+,"MIR4435-2HG")[c("LINC00978","MORRBID","AGD2","AK001796","LncRNA-AWPPH","MIR4435-1HG","NONHSAG028949.2","NONHSAG028940.2","HSALNG0017865","LNCRNA-AWPPH","Lnc-ANAPC1-4"
+,"Lnc-ANAPC1-7"
+,"MIR4435-2HG") %in% rownames(counts.seqc)] 
+
+
+rownames(counts.seqc)[rownames(counts.seqc)==synonym.ppp1r17]="PPP1R17"
+rownames(counts.seqc)[rownames(counts.seqc)==synonym.rbfox1]="RBFOX1"
+rownames(counts.seqc)[rownames(counts.seqc)==synonym.cavin1]="CAVIN1"
+rownames(counts.seqc)[rownames(counts.seqc)==synonym.cytor]="CYTOR"
+rownames(counts.seqc)[rownames(counts.seqc)==synonym.eva1b]="EVA1B"
+
+
+
+metadata.seqc.original0=((fread(file.path(config$data_root, "bulkrna_patients/seqc/GSE49711_series_matrix.txt"), skip=65, fill=T, header=F) %>% t) %>% as.data.frame %>% mutate(V1=clean.name(V1))) %>% col2names(., "V1") 
+metacols=make.names(metadata.seqc.original0[1,])
+metadata.seqc.original= metadata.seqc.original0 %>% remove.first.row
+
+seqc.fields= (metadata.seqc.original %>% apply(., c(1,2), get.seqc.field))[1,] %>% as.character
+
+
+metadata.seqc.original=metadata.seqc.original %>% apply(., c(1,2), format.seqc.entry) 
+
+metacols2=metacols
+metacols2[metacols=="X.Sample_characteristics_ch1"]=seqc.fields[metacols=="X.Sample_characteristics_ch1"] %>% make.names
+colnames(metadata.seqc.original)=metacols2
+## getting rid of extra duplicated columns from protocol etc
+metadata.seqc.original=metadata.seqc.original[,!duplicated(metacols2)]
+metadata.seqc.original=metadata.seqc.original %>% as.data.frame %>% names2col(., "sample.id") %>% mutate( high.risk.original=high.risk, inss_stage=inss.stage, MYCN_status=mycn.status) 
+
+
+seqc.clinical=fread(file.path(config$data_root, "bulkrna_patients/seqc/clinicalvars.csv")) %>% as.data.frame %>% mutate(NB.ID=get("Patient ID")) %>% col2names(., coll="NB.ID")
+
+#import metadata with survival from seqc
+theader0=(fread(file.path(config$data_root, "bulkrna_patients/seqc/GSE62564_series_matrix.txt"), skip=50, header=F, fill=T) %>% t)[1, ] %>% make.names
+
+
+
+##metadata.table.2
+seqc=(fread(file.path(config$data_root, "bulkrna_patients/seqc/GSE62564_series_matrix.txt"), skip=50, fill=T)[, 2:499] %>% t) 
+seqc.formatted=seqc %>% apply(., c(1,2), format.seqc.entry) 
+seqc.fields2= (seqc %>% apply(., c(1,2), get.seqc.field))[1,] %>% as.character
+theader=theader0[2:length(theader0)]
+theader2=theader
+theader2[theader=="X.Sample_characteristics_ch1"]=seqc.fields2[theader=="X.Sample_characteristics_ch1"]
+seqc.formatted=as.data.frame(seqc.formatted)
+colnames(seqc.formatted)=theader2 %>% make.names 
+rownames(seqc.formatted)= clean.name(rownames(seqc.formatted))
+metadata.seqc.2=seqc.formatted %>% names2col(., coln="NB.ID") %>% mutate(Overall_Survival_Time_in_Days=os.day, Event_Free_Survival_Time_in_Days=efs.day) %>% left_join(., seqc.clinical,  by="NB.ID") %>% mutate(MYCN_status=get("MYCN status"), inss_stage=get("INSS Stage"), days_to_birth=-Age, sample.id=NB.ID) %>% col2names(., "sample.id")
+
+################################################################################
+# merge both metadata tables
+################################################################################
+mtso.reduced=metadata.seqc.original[, c("sample.id", "dataset", "age.at.diagnosis", "mycn.status", 
+"inss.stage", "class.label", "progression", "death.from.disease", 
+"high.risk.original", "MYCN_status")]
+
+mts2.reduced=metadata.seqc.2[, c("sample.id", "training.validation", "age", "efs.day", "efs.bin", "os.day", 
+"os.bin", "a_efs_all", "b_os_all", "c_sex_all", "d_fav_all", 
+"e_efs_hr", "f_os_hr", "Overall_Survival_Time_in_Days", 
+"Event_Free_Survival_Time_in_Days", "Patient ID", "Country", 
+"inss_stage", "Age", "HighRisk", "Sex_Imputed", 
+"OS_bin", "days_to_birth")]
+
+
+metadata.seqc.full=mtso.reduced %>% as.data.frame %>% left_join(.,
+mts2.reduced , by="sample.id") %>% mutate(inss_stage=paste0("Stage ",inss_stage))%>% mutate(inss_stage=edit.stage23(inss_stage), COG.Risk.Group=ifelse(high.risk.original==1, "High Risk", "Undefined"), Vital_Status=format.status(death.from.disease), Event_Free_Survival=format.status(efs.bin)
+                                                                                            ) %>% col2names(., "sample.id")
+
+
+################################################################################
+# seqc dataset overview and filtering to stage
+################################################################################
+seqc.before.filtering=transferplot(so=NULL, df=metadata.seqc.full, labelvars = c( "inss_stage", "MYCN_status", "high.risk.original") , colorlist=allcolors)+ggtitle("Overview of entire SEQC dataset")
+seqc.before.filtering 
+
+mts=metadata.seqc.full
+
+mts= mts %>% mutate(MYCN_status=lapply(metadata.seqc.full %>% pull(MYCN_status), function(x) generalreplace(x, c("0", "1", "N/A"), c("Not Amplified", "Amplified", "Unknown")))  %>% unlist)
+
+seqc.after.filtering=transferplot(so=NULL, df=mts, labelvars = c( "inss_stage", "MYCN_status", "high.risk.original") , colorlist=allcolors)+ggtitle("Overview of entire dataset")
+
+seqc.after.filtering
+
+```
+Importing SEQC data, GEO matrix directly from Irina
+```{r}
+
+counts.seqcgeo=readRDS(file.path(config$data_root, "bulkrna_patients/seqc/GSE49711.dat.rds"))$dat
+
+analysis.list=list()
+analysis.list$vsd=counts.seqcgeo
+analysis.list$gpcdf=analysis.list2$gpcdf
+analysis.list$dsname="seqcGEO"
+
+
+simpleCache(make.cache.name("full_analysis_components_", analysis.version, package.vars(analysis.list$dsname)),{
+    analysis.list
+    
+}, assignToVar="analysis.list", reload=T)
+
+analysis.list=update.genes(analysis.list)
+
+analysis.list=update.analysis(analysis.list)
+rownames(analysis.list$gpcdf)=paste0("SEQC_",rownames(analysis.list$gpcdf) )
+analysis.list=update.analysis(analysis.list)
+
+
+
+```
+
+SEQC. preliminary analysis
+```{r}
+################################################################################
+# handling data via DESeq2 but not normalising as the data has been already processed in seveal ways
+################################################################################
+dsname="seqc_oldanalysis"
+dds.seqc <- DESeqDataSetFromMatrix(apply(counts.seqc[, rownames(mts)], c(1,2), function(x) (2**x) %>% as.integer), colData= mts, design = ~1)
+
+dds.seqc.id=digest::digest(dds.seqc)
+
+
+vsd.seqc=assay(vst(dds.seqc))
+vsd.seqc.id=digest::digest(vsd.seqc)
+
+################################################################################
+# performing PCA on the VST counts
+################################################################################
+
+
+gpca=prcomp(vsd.seqc %>% t)
+
+gpcdf.seqc=gpca$x %>% as.data.frame %>% names2col(., "File.ID")
+
+
+
+################################################################################
+# incorporating metadata to the pca data frame for ease of plotting
+################################################################################
+metavars=colnames(mts)
+for(mv in metavars){
+gpcdf.seqc[, mv]= mts[gpcdf.seqc %>% pull("File.ID"), mv] %>% unname # incorporating 
+}
+comp1=1
+comp2=2
+
+gpcdf.seqc.id=digest::digest(gpcdf.seqc)
+################################################################################
+# cache results
+################################################################################
+
+#dsname="seqc_oldanalysis"
+
+simpleCache(make.cache.name("full_analysis_components", analysis.version, package.vars(dsname)),{
+    list( vsd=vsd.seqc, vsd.id=vsd.seqc.id, gpcdf=gpcdf.seqc, gpcdf.id=gpcdf.seqc.id, dsname=dsname)
+    
+}, assignToVar="analysis.list", reload=T)
+
+analysis.list=harmonise.analysis(analysis.list, process.age=F, replace=F)
+analysis.list$gpcdf$age.units="days"
+analysis.list=format.age.cut(analysis.list, maxx=20, byy=1.5)
+
+analysis.list=update.genes(analysis.list)
+
+analysis.list=update.analysis(analysis.list)
+
+
+###full_analysis_components_r2_dsname_seqcGEO_package.id_68c191cbc8f27effad76a276895bb95c_analysisversion_20250221_mac
+
+
+```
+
+TARGET Preliminary analysis: load DEseq object, estimate size factors and obtain VST for count matrix.
+
+```{r}
+minexpts=3  ##minimum number of experiments in which the gene must be present
+minreads=1 # minimum number of reads per experiment
+nvargenes=200
+
+
+################################################################################
+# normalising depth using DEseq and obtaining variance stabilising transformation
+################################################################################
+simpleCache(make.cache.name("deseq2object", analysis.version, package.vars(dsname)), {
+dds.target <- DESeq(DESeqDataSetFromMatrix(targetdata.oldpath$counts, colData= targetdata.oldpath$metadata, design = ~1))
+dds.target
+}, assignToVar="dds.target", reload=T)
+dds.target.id=digest::digest(dds.target)
+
+
+vsd.target=assay(vst(dds.target))
+vsd.target.id=digest::digest(vsd.target)
+
+
+################################################################################
+# performing PCA on the VST counts
+################################################################################
+
+
+gpca.target=prcomp(vsd.target %>% t)
+
+gpcdf.target=gpca.target$x %>% as.data.frame %>% names2col(., "File.ID")
+
+################################################################################
+# incorporating metadata to the pca data frame for ease of plotting
+################################################################################
+metavars=colnames(targetdata.oldpath$metadata)
+for(mv in metavars){
+gpcdf.target[, mv]= targetdata.oldpath$metadata[gpcdf.target %>% pull("File.ID"), mv] %>% unname # incorporating 
+}
+
+gpcdf.target.id=digest::digest(gpcdf.target)
+
+
+
+################################################################################
+#gather full target dataset (old)
+################################################################################
+
+#dsname= "target.oldpath"
+
+simpleCache(make.cache.name("full_analysis_components", analysis.version, package.vars(dsname)),{
+    list(vsd=vsd.target, vsd.id=vsd.target.id, gpcdf=gpcdf.target, gpcdf.id=gpcdf.target.id, dsname="target")
+    
+}, assignToVar="analysis.list", reload=T)
+
+
+
+
+analysis.list=harmonise.analysis(analysis.list, process.age=F, replace=F)
+analysis.list$gpcdf$age.units="days"
+analysis.list=format.age.cut(analysis.list, maxx=20, byy=1.5)
+
+analysis.list=update.analysis(analysis.list)
+
+
+```
+
+Generic import of a R2 dataset
+
+```{r}
+
+###Dataset does not contain the survival information
+###
+problematic.genes.before=list()
+for(ll in 1:7){
+    fcat(ll, "...")
+
+if(ll==1){
+r2.list=import.r2(filename="westerman579/untransformed_tpm_ps_avgpres_nbsewester579_gencode19_box1740650908-datagrabber-.txt", path=file.path(config$data_root,"bulkrna_patients"), 
+                   id.col="projectid", dataset.id="westerman579")
+r2.list$metadata$age.units="years"
+
+}
+if(ll==2){
+r2.list=import.r2(filename="versteeg2012/ps_avgpres_nbadam88_u133p2_box1740644222-datagrabber-.txt", path=file.path(config$data_root,"bulkrna_patients"), 
+                   id.col="r2_label", dataset.id="versteeg")
+r2.list$metadata$age.units="years"
+
+}
+if(ll==3){
+r2.list=import.r2(filename="/bell97/untransformed_tmm_ps_bell_jb1912c97_ensh38e98_box1740650602-datagrabber-.txt", path=file.path(config$data_root,"bulkrna_patients"), 
+                   id.col="H.symbol", dataset.id="bell97")
+r2.list$metadata$age.units="days"
+}
+if(ll==4){
+r2.list=import.r2(filename="/westerman-alt/untransformed_ps_avgpres_2010fwr144_gencode19_box1740648852-datagrabber-.txt", path=file.path(config$data_root,"bulkrna_patients"), 
+                   id.col=NULL, dataset.id="westerman-alt")
+r2.list$metadata$age.units="days"
+}
+
+if(ll==5){
+r2.list=import.r2(filename="/oberthauer251/ps_avgpres_nb251_amexp255_box1741274817-datagrabber-.txt", path=file.path(config$data_root,"bulkrna_patients"), 
+                   id.col="H.symbol", dataset.id="oberthuer251")
+r2.list$metadata$age.units="days"
+}
+
+if(ll==6){
+r2.list=import.r2(filename="/targetr2/ps_avgpres_targett161_ensh37e59t_box1742421967-datagrabber-.txt", path=file.path(config$data_root,"bulkrna_patients"), 
+                   id.col="H.symbol", dataset.id="targetr2")
+r2.list$metadata$age.units="days"
+}
+    
+
+    if(ll==7){
+r2.list=import.r2(filename="/seqcr2/path/to/counts.txt", path=file.path(config$data_root,"bulkrna_patients"), 
+                   id.col="H.symbol", dataset.id="seqcr2")
+r2.list$metadata$age.units="days"
+}
+
+
+
+problematic.genes.before[[ll]]<-grep("CYR61|CCN1|CCNA2", rownames(analysis.list$vsd), value=T)
+}
+################################################################################
+# harmonise variables
+################################################################################
+
+
+analysis.list=process.r2(r2.list)
+analysis.list=harmonise.analysis(analysis.list, process.age=F)
+
+#analysis.list=format.age.cut(analysis.list, maxx=20, byy=1.5)
+analysis.list=update.genes(analysis.list)
+analysis.list=update.analysis(analysis.list)
+rm(r2.list)
+gc()
+}
+
+```
+
+Especial case: Kocak 2013 survival metadata, had to be added separately
+```{r}
+
+
+################################################################################
+# load survival metadata
+################################################################################
+
+kocak.efs=fread(file.path(config$data_root, "bulkrna_patients/kocak649/gse45547geo649_eventfree_survival.txt"), skip=2, fill=T, header=T)  %>% as.data.frame %>% fixnames 
+colnames(kocak.efs)= gsub("H.samplenames", "H.symbol", colnames(kocak.efs)) 
+colnames(kocak.efs)= gsub("^Event$", "event_efs", colnames(kocak.efs)) 
+kocak.efs=kocak.efs %>% col2names(., "H.symbol")
+kocak.os=fread(file.path(config$data_root, "bulkrna_patients/kocak649/gse45547geo649_overall_survival.txt"), skip=2, fill=T, header=T)  %>% as.data.frame %>% fixnames
+colnames(kocak.os)= gsub("H.samplenames", "H.symbol", colnames(kocak.os)) 
+kocak.os=kocak.os %>% col2names(., "H.symbol")
+colnames(kocak.os)= gsub("EventFreeSurvival", "os_time", colnames(kocak.os)) 
+colnames(kocak.os)= gsub("^Event$", "event_os", colnames(kocak.os)) 
+
+################################################################################
+# load standard r2 dataset
+################################################################################
+
+#analysis.list=reload.ds("full_analysis_components_r2_dsname_kocak_package.id_29469665f425ea2bbe79e71865d2e61c_analysisversion_20250221_mac")  
+
+r2.list=import.r2(filename="kocak649/ps_avgpres_gse45547geo649_ag44kcwolf_box1740998060-datagrabber-.txt", path=file.path(config$data_root,"bulkrna_patients"), id.col="H.symbol", dataset.id="kocak")
+
+################################################################################
+# subset kocak dataset to the samples that have survival data (476)
+################################################################################
+r2.list$metadata=bind_cols(r2.list$metadata[kocak.efs$H.symbol,, drop=F], kocak.efs[, c(2,3), drop=F],kocak.os[kocak.efs$H.symbol, c(2,3), drop=F] )
+#r2.list$metadata=bind_cols(r2.list$metadata[kocak.efs$H.symbol,, drop=F], kocak.efs[, c(2,3), drop=F]) # os file is duplicated efs data
+
+r2.list$counts=r2.list$counts[,kocak.efs$H.symbol]
+
+analysis.list=process.r2(r2.list)
+analysis.list=harmonise.analysis(analysis.list, process.age=F)
+
+analysis.list$gpcdf[r2.list$metadata$H.symbol, "age"]=ifelse(r2.list$metadata$age=="less_18_months",0, 1.5) 
+analysis.list$gpcdf$age.original=analysis.list$gpcdf$age
+analysis.list$gpcdf$age.units="years"
+analysis.list$gpcdf$age.processed=as.numeric(analysis.list$gpcdf$age)
+analysis.list=update.analysis(analysis.list)
+
+
+```
+
+
+Calculating signature scores for the patients, ranking by percentile and assessing survival of top and bottom  slices of the distribution
+```{r signaturesurvival}
+timescale="years"
+plotlab=list("Overall_Survival"="OS", "Event_Free_Survival"="EFS")
+
+limits<-list(
+    one=c(.33, 0.67),
+    two=c(0.45, 0.55),
+    three=c(.38, 0.48), 
+    four=c(0.25, 0.75)
+    )
+
+lc=4
+plot.facets=F
+
+sigs= names(signatures)[1:2]
+
+#legend size
+ls=8
+## point size for the signature combo plots
+sz=1
+sca.pairs=2
+sca=2.5
+# parlist=list(
+# one=list(cache="full_analysis_components_r2_dsname_oberthauer251_package.id_78f8e6444a0fbc5ce2e6f1415e564c82_analysisversion_20250221_mac", ds0="oberthuer251", filterstage=F, limit.choice=lc, plot.all.pairs=T),    
+# two=list(cache="full_analysis_components_r2_dsname_oberthauer251_package.id_78f8e6444a0fbc5ce2e6f1415e564c82_analysisversion_20250221_mac", ds0="oberthuer251", filterstage=T, limit.choice=lc, plot.all.pairs=T), 
+# three=list(cache="full_analysis_components_r2_dsname_target_package.id_903a705a7976e2b3a4c605e176441517_analysisversion_20250221_mac", ds0="target", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+# four=list(cache="full_analysis_components_r2_dsname_target_package.id_903a705a7976e2b3a4c605e176441517_analysisversion_20250221_mac", ds0="target", filterstage=T, limit.choice=lc, plot.all.pairs=T),
+# five=list(cache="full_analysis_components_r2_dsname_westerman-alt_package.id_e5bb435ecb03c9f3a7d67206df4cb13d_analysisversion_20250221_mac", ds0="westerman-alt", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+# six=list(cache="full_analysis_components_r2_dsname_westerman-alt_package.id_e5bb435ecb03c9f3a7d67206df4cb13d_analysisversion_20250221_mac",ds0="westermann-alt", filterstage=T, limit.choice=lc, plot.all.pairs=T),
+# seven=list(cache="full_analysis_components_r2_dsname_seqc_package.id_538d922a70e07e19abf0797e3e16dd6c_analysisversion_20250221_mac",ds0="seqc", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+# eight=list(cache="full_analysis_components_r2_dsname_seqc_package.id_538d922a70e07e19abf0797e3e16dd6c_analysisversion_20250221_mac",ds0="seqc", filterstage=T, limit.choice=lc, plot.all.pairs=T),
+# nine=list(cache="full_analysis_components_r2_dsname_kocak_package.id_e7f8f590725228824cc5743c1980b2fb_analysisversion_20250221_mac", ds0="kocak", filterstage=F, limit.choice=lc, plot.all.pairs=T),  
+# ten=list(cache="full_analysis_components_r2_dsname_kocak_package.id_e7f8f590725228824cc5743c1980b2fb_analysisversion_20250221_mac", ds0="kocak", filterstage=T, limit.choice=lc, plot.all.pairs=T), 
+# eleven=list(cache="full_analysis_components_r2_dsname_versteeg_package.id_272ff4fa591add887ca6c2ad6932057c_analysisversion_20250221_mac", ds0="versteeg", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+# twelve=list(cache="full_analysis_components_r2_dsname_versteeg_package.id_272ff4fa591add887ca6c2ad6932057c_analysisversion_20250221_mac", ds0="versteeg", filterstage=T, limit.choice=lc, plot.all.pairs=T),
+
+# thirteen=list(cache="full_analysis_components_r2_dsname_targetr2_package.id_c13e9e5db61d5e5f6f8a71000c7d5fa6_analysisversion_20250221_mac", ds0="targetr2", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+# fourteen=list(cache="full_analysis_components_r2_dsname_targetr2_package.id_c13e9e5db61d5e5f6f8a71000c7d5fa6_analysisversion_20250221_mac", ds0="targetr2", filterstage=T, limit.choice=lc, plot.all.pairs=T)
+# )
+
+
+
+
+
+
+parlist=list(
+one=list(cache="full_analysis_components_r2_dsname_oberthuer251_package.id_7eafdea1c93304f89636f2b3ba82e8e9_analysisversion_20250221_mac", ds0="oberthuer251", filterstage=F, limit.choice=lc, plot.all.pairs=T),    
+two=list(cache="full_analysis_components_r2_dsname_target_package.id_903a705a7976e2b3a4c605e176441517_analysisversion_20250221_mac", ds0="target", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+#uncorrected gene names
+#three=list(cache="full_analysis_components_r2_dsname_westerman-alt_package.id_cef2b5e16b72a5373aef55e6a15c3470_analysisversion_20250221_mac", ds0="westerman-alt", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+#corrected gene names
+three=list(cache="full_analysis_components_r2_dsname_westerman-alt_package.id_9b853c9f1b37eaf4128851c6ed92ebf4_analysisversion_20250711_mac", ds0="westerman-alt", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+
+four=list(cache="full_analysis_components_r2_dsname_seqc_package.id_659a58d32b61a6f539d5a3fdba9108de_analysisversion_20250221_mac",ds0="seqc", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+
+#this one does not have the updated gene list
+#five=list(cache="full_analysis_components_r2_dsname_kocak_package.id_f742474424678f5d3ea15c5034aea5a8_analysisversion_20250221_mac", ds0="kocak", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+#updated gene list
+five=list(cache="full_analysis_components_r2_dsname_kocak_package.id_afb6f5c987d08986d61b25a452eacf3f_analysisversion_20250711_mac", ds0="kocak", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+six=list(cache="full_analysis_components_r2_dsname_versteeg_package.id_56646a2492d455cd2758af4a2e00310f_analysisversion_20250221_mac", ds0="versteeg", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+seven=list(cache="full_analysis_components_r2_dsname_seqcGEO_package.id_3e048a11ec903c7aa563ab51a13c0d01_analysisversion_20250221_mac", ds0="seqcGEO", filterstage=F, limit.choice=lc, plot.all.pairs=T)
+#eight=list(cache="full_analysis_components_r2_dsname_targetr2_package.id_c13e9e5db61d5e5f6f8a71000c7d5fa6_analysisversion_20250221_mac", ds0="targetr2", filterstage=F, limit.choice=lc, plot.all.pairs=T) 
+
+)
+
+#run parameters include those on the parameter list but also the gene signatures, which could change at any time.
+parlistid=digest::digest(list(parlist, signatures))
+
+problematic.genes=list()
+
+ 
+simpleCache(make.cache.name("survival_parlist", analysis.version, package.vars(parlistid)),{
+parlist    
+}, assignToVar="parlist", reload=T)    
+       
+allplots=list()    
+all.survival.data=lapply(1:length(parlist), function(pp){
+
+gc()
+fcat("I. Loading data")
+analysis.list<-reload.ds(parlist[[pp]]$cache) 
+fcat("....................................dataset number", pp, ": ", analysis.list$dsname)
+ds0=parlist[[pp]]$ds0
+
+analysis.list<<- analysis.list
+fcat("II. Harmonising data")
+analysis.list=harmonise.analysis(analysis.list, process.age=T, replace=T, replace.time=F)
+fcat("III. Harmonising age")
+#analysis.list$gpcdf$age=cut(as.numeric(analysis.list$gpcdf$age)/365, breaks=seq(0, 20,0.5), labels=seq(0,20,0.5)[1:40],right=T , include.lowest=T)
+
+
+#if(ds0=="target"){
+#gpcdf=gpcdf %>% mutate(had.bm.relapse= grepl("Bone Marrow", gpcdf$Site.of.Relapse)) 
+#}
+lowthresh=limits[[parlist[[pp]]$limit.choice]][1]
+topthresh=limits[[parlist[[pp]]$limit.choice]][2]
+filterstage=parlist[[pp]]$filterstage
+fcat("IV. Releveling MYCN_status")
+analysis.list$gpcdf$MYCN_status=relevel(factor(analysis.list$gpcdf$MYCN_status), ref="Not Amplified")
+fcat("IV.2 Releveling gender")
+analysis.list$gpcdf$gender=relevel(factor(analysis.list$gpcdf$gender, levels=c("m", "f")), ref="f")
+
+fcat("V.Dumping dataset info")
+
+analysis.list=calculate.signatures(analysis.list, signatures) 
+
+analysis.list$gpcdf<- analysis.list$gpcdf %>% dplyr::mutate(dsname=analysis.list$dsname)
+
+analysis.list$gpcdf<- analysis.list$gpcdf %>% dplyr::mutate(dsname=analysis.list$dsname)
+
+ds.summary=analysis.list$gpcdf %>% group_by(dsname, inss_stage, MYCN_status, COG.Risk.Group, age.processed, gender) %>% summarise(counts=n())
+    
+fwrite(analysis.list$gpcdf %>% dplyr::select(!starts_with("PC")), file.path(config$out_root, paste0("survival_dataset_", analysis.list$dsname, ".csv") )  )
+
+ fwrite(ds.summary, file.path(config$out_root, paste0("survival_dataset_summary_", analysis.list$dsname, ".csv") )  )
+
+ 
+ 
+ problematic.genes[[analysis.list$dsname]]<<-grep("CYR61|CCN1|CCNA2", rownames(analysis.list$vsd), value=T)
+ 
+ fcat("problematic gene(s) (corrected) for dataset", analysis.list$dsname, ":",pasteall(problematic.genes[[analysis.list$dsname]]) )
+################################################################################
+# plotting two select signatures
+################################################################################
+
+paired.sigs=list(new.early.mes1=c("ribo.signature.new","new.early.mes1"), halbritter.24.C13=c("ribo.signature.new","halbritter.24.C13"), cc.s=c("ribo.signature.new","cc.s"),cc.g2m=c("ribo.signature.new","cc.g2m"), ribo.structural=c("ribo.signature.new","ribo.structural"),  new.early.mes2=c("ribo.signature.new","new.early.mes2") , new.early.mes3=c("ribo.signature.new","new.early.mes3") ,ribos=c("ribo.signature.new","ribo.signature"),  mes12=c("new.early.mes1","new.early.mes2"),mes13=c("new.early.mes1","new.early.mes3"), mes23=c("new.early.mes2","new.early.mes3"))
+
+
+
+allplots=lapply(paired.sigs, function(x) pairplots(analysis.list, x))
+       
+
+# transferplot(df=analysis.list$gpcdf, labelvars=c( "COG.Risk.Group","inss_stage", "age") ,colorlist = allcolors, plotlabel=analysis.list$dsname, width = .6, height=1)
+
+
+ ###############################################################################
+# calculate survival plots
+###############################################################################
+#calculatesurvival=function(gpdcf, sigs, survivaltype="Event_Free_Survival", timescale="years", lowthresh, topthresh, filtervar=NULL, has=NULL){
+# 
+#  em=T
+# survivaltypes=c("Overall_Survival")
+#   survdata=lapply(survivaltypes, function(survivaltype){
+#       fcat(analysis.list$dsname, survivaltype)
+# 
+#       fcat("full dataset")
+#        full=signature.survival.analysis(analysis.list=analysis.list,sigs=sigs,lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"), model=T, exclude.med = em)
+#        fcat("All MYCN amplified")
+#        amp=signature.survival.analysis(subset.analysis(analysis.list, "MYCN_status", "Amplified"),sigs=sigs,lowthresh, topthresh, survivaltype=survivaltype,     adjustvar=c("MYCN_status", "age.processed", "gender"), model=T, exclude.med = em)
+#       fcat("not amplified stage 4")
+#      nonamp.s4=signature.survival.analysis(subset.analysis(subset.analysis(analysis.list, "MYCN_status", "Not Amplified"), "inss_stage", "Stage 4", invert=F) %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+#      fcat("amplified stage 4")
+#        amp.s4=signature.survival.analysis(subset.analysis(subset.analysis(analysis.list, "MYCN_status", "Amplified"), "inss_stage", "Stage 4", invert=F) %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+#      fcat("all stage 4")
+#         s4=signature.survival.analysis(subset.analysis(analysis.list, "inss_stage", "Stage 4", invert=F) %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+# #
+# #
+#         if(has.risk(analysis.list)){
+#             fcat("dataset has risk description")
+#        fcat("Not stage 4, not high risk")
+#               s123.nhr=signature.survival.analysis(subset.analysis(subset.analysis(analysis.list, "inss_stage", "Stage 4", invert=T), "COG.Risk.Group", "High Risk", invert=T)  %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+# 
+#        fcat("Not stage 4,  high risk")
+#               s123.hr=signature.survival.analysis(subset.analysis(subset.analysis(analysis.list, "inss_stage", "Stage 4", invert=T), "COG.Risk.Group", "High Risk", invert=F)  %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+# #
+#       fcat("stage 4, not high risk")
+#               s4.nhr=signature.survival.analysis(subset.analysis(subset.analysis(analysis.list, "inss_stage", "Stage 4", invert=F), "COG.Risk.Group", "High Risk", invert=T)  %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+# #
+#      fcat("stage 4, high risk")
+#               s4.hr=signature.survival.analysis(subset.analysis(subset.analysis(analysis.list, "inss_stage", "Stage 4", invert=F), "COG.Risk.Group", "High Risk", invert=F)  %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+# #
+#     fcat("not amplified high risk")
+# #
+#                nonamp.hr=signature.survival.analysis(subset.analysis(subset.analysis(analysis.list, "MYCN_status", "Not Amplified", invert=F), "COG.Risk.Group", "High Risk", invert=F)  %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+# #
+#          fcat("not amplified not high risk ")
+#              nonamp.nhr=signature.survival.analysis(subset.analysis(subset.analysis(analysis.list, "MYCN_status", "Not Amplified", invert=F), "COG.Risk.Group", "High Risk", invert=T)  %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+# #
+# #
+# #
+#  }else{
+#      s123.hr=NULL
+#      s123.nhr=NULL
+#      s4.nhr=NULL
+#      s4.hr=NULL
+#    nonamp.hr=NULL
+#    nonamp.nhr=NULL
+#  }
+# #
+#         amp.s34=signature.survival.analysis(subset.analysis(subset.analysis(analysis.list, "MYCN_status",  "Amplified", invert=F), "inss_stage", c("Stage 3", "Stage 4"), invert=F) %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+# #
+#        nonamp.s34=signature.survival.analysis(subset.analysis(subset.analysis(analysis.list, "MYCN_status",  "Not Amplified", invert=F), "inss_stage", c("Stage 3", "Stage 4"), invert=F) %>% format.age.binary,sigs, lowthresh, topthresh, survivaltype=survivaltype, adjustvar=c("MYCN_status", "age.processed", "gender"),model=T, exclude.med = em)
+# #
+#  package.vars(full, amp, nonamp.s4, amp.s4, s4, s123.nhr, s123.hr, s4.hr, nonamp.hr, nonamp.nhr, amp.s34, nonamp.s34)
+# #
+#  }) %>% givename(.,survivaltypes )
+# #
+# 
+# survdata
+})
+
+names(all.survival.data)=lapply(parlist, function(x) x$ds0) %>% Reduce(c, .)
+
+
+
+```
+
+
+```{r signaturesurvival}
+if (!is.column.all.na(analysis.list$gpcdf, "COG.Risk.Group")) {
+    fcat("10")
+
+    surv.results <- tryCatch(
+        signature.survival.analysis(
+            subset.analysis(subset.analysis(analysis.list, "MYCN_status", "Not Amplified"), "COG.Risk.Group", "High Risk"),
+            sigs, lowthresh, topthresh, survivaltype = survivaltype, model = F
+        ),
+        error = function(e) {
+            message("Error in survival analysis: ", e$message)
+            NULL
+        }
+    )
+
+    surv.results <- tryCatch(
+        signature.survival.analysis(
+            subset.analysis(subset.analysis(analysis.list, "MYCN_status", "Not Amplified"), "COG.Risk.Group", "High Risk"),
+            sigs, lowthresh, topthresh, survivaltype = survivaltype, model = F
+        ),
+        error = function(e) {
+            message("Error in survival analysis: ", e$message)
+            NULL
+        }
+    )
+
+    surv.results <- tryCatch(
+        signature.survival.analysis(
+            subset.analysis(subset.analysis(analysis.list, "MYCN_status", "Not Amplified"), "COG.Risk.Group", "High Risk", invert = T),
+            sigs, lowthresh, topthresh, survivaltype = survivaltype, model = F
+        ),
+        error = function(e) {
+            message("Error in survival analysis: ", e$message)
+            NULL
+        }
+    )
+
+    surv.results <- tryCatch(
+        signature.survival.analysis(
+            subset.analysis(analysis.list, "COG.Risk.Group", "High Risk"),
+            sigs, lowthresh, topthresh, survivaltype = survivaltype, model = F
+        ),
+        error = function(e) {
+            message("Error in survival analysis: ", e$message)
+            NULL
+        }
+    )
+
+    surv.results <- tryCatch(
+        signature.survival.analysis(
+            subset.analysis(analysis.list, "COG.Risk.Group", "High Risk", invert = T),
+            sigs, lowthresh, topthresh, survivaltype = survivaltype, model = F
+        ),
+        error = function(e) {
+            message("Error in survival analysis: ", e$message)
+            NULL
+        }
+    )
+
+    surv.results <- tryCatch(
+        signature.survival.analysis(
+            subset.analysis(analysis.list, "MYCN_status", "Not Amplified"),
+            sigs, lowthresh, topthresh, survivaltype = survivaltype, model = F, adjustvar = "COG.Risk.Group"
+        ),
+        error = function(e) {
+            message("Error in survival analysis: ", e$message)
+            NULL
+        }
+    )
+}
+
+})
+
+
+```
+
+
+```{r }
+
+sca=3
+
+names(allplots)= lapply(1:length(parlist), function(pp) parlist[[pp]]$ds0) %>% Reduce(c, .)
+
+
+plots.ccs.struc.rows=lapply(1:length(allplots), function(pp){
+ 
+    #plot
+    grid.arrange(allplots[[pp]][[3]]$mycn,allplots[[pp]][[5]]$mycn,allplots[[pp]][[5]]$myc, ncol=3)
+    
+    
+})
+
+
+tpdf(path=config$plotpath, "multiplot", wi=pw*sca*1.2, he=pw*sca*3)
+print(grid.arrange(plots.ccs.struc.rows[[1]], plots.ccs.struc.rows[[2]], plots.ccs.struc.rows[[3]],plots.ccs.struc.rows[[4]],plots.ccs.struc.rows[[5]],plots.ccs.struc.rows[[6]],nrow=6, ncol=1))
+dev.off()
+
+
+```
+
+```{r}
+
+
+parlist=list(
+one=list(cache="full_analysis_components_r2_dsname_oberthuer251_package.id_028e5717179ca2ad686611f033430fdf_analysisversion_20250221_mac", ds0="oberthuer251", filterstage=F, limit.choice=lc, plot.all.pairs=T),    
+two=list(cache="full_analysis_components_r2_dsname_target_package.id_903a705a7976e2b3a4c605e176441517_analysisversion_20250221_mac", ds0="target", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+three=list(cache="full_analysis_components_r2_dsname_westerman-alt_package.id_cef2b5e16b72a5373aef55e6a15c3470_analysisversion_20250221_mac", ds0="westerman-alt", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+four=list(cache="full_analysis_components_r2_dsname_seqc_package.id_659a58d32b61a6f539d5a3fdba9108de_analysisversion_20250221_mac",ds0="seqc", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+five=list(cache="full_analysis_components_r2_dsname_kocak_package.id_e7f8f590725228824cc5743c1980b2fb_analysisversion_20250221_mac", ds0="kocak", filterstage=F, limit.choice=lc, plot.all.pairs=T),  
+six=list(cache="full_analysis_components_r2_dsname_versteeg_package.id_d8600c3d6200dcc7c715a359ec8e0c56_analysisversion_20250221_mac", ds0="versteeg", filterstage=F, limit.choice=lc, plot.all.pairs=T),
+seven=list(cache="full_analysis_components_r2_dsname_targetr2_package.id_c13e9e5db61d5e5f6f8a71000c7d5fa6_analysisversion_20250221_mac", ds0="targetr2", fi lterstage=F, limit.choice=lc, plot.all.pairs=T)
+)
+
+
+
+#run parameters include those on the parameter list but also the gene signatures, which could change at any time.
+parlistid=digest::digest(list(parlist, signatures))
+
+
+ 
+simpleCache(make.cache.name("survival_parlist", analysis.version, package.vars(parlistid)),{
+parlist    
+}, assignToVar="parlist", reload=T)    
+       
+    
+res=lapply(1:length(parlist), function(pp){
+    fcat("number", pp)
+gc()
+
+analysis.list<<-reload.ds(parlist[[pp]]$cache)  
+ds0=parlist[[pp]]$ds0
+
+
+datasetid=digest::digest(analysis.list)
+simpleCache(make.cache.name("gpcdf_with_signatures", analysis.version, package.vars(ds0, datasetid, signatures)),{    
+#################################################################################
+# calculating signatures
+################################################################################
+
+gsva_output=GSVA::gsva(analysis.list$vsd %>% apply(., c(1,2), as.numeric),
+                         signatures,
+                         method = "ssgsea")
+
+signature.scores=gsva_output %>% t 
+
+sigs=signature.scores %>% colnames
+for(mv in sigs){
+analysis.list$gpcdf[, mv]= signature.scores[, mv] %>% unname # incorporating 
+}
+
+analysis.list$signatures=sigs
+gc()
+analysis.list
+}, assignToVar="analysis.list", reload=T)
+analysis.list<<- analysis.list
+survmat=format.survival(analysis.list, sig, survivaltype, lowthresh, highthresh)
+cox_model <- coxph(Surv(time = Time, event = as.numeric(Survival)) ~ percentile + gender + age, data = survmat)
+
+
+coxforest=ggforest(cox_model, data=survmat)
+
+tpdf(path=paste0(create.storage.path(timestamp(paste_('survival_curves', analysis.version)), analysis.list$dsname,survivaltype,sig,  paste0(lowthresh,"_", highthresh)), '/'), paste_("coxforestplot_", plot.title.string), he=pw*sca,wi=pw*sca*width.factor)
+print(coxforest)
+dev.off()
+
+
+list(age=analysis.list$gpcdf$age, gender=analysis.list$gpcdf$gender, coxmodel=cox_model, coxforest=coxforest, survmat=survmat)
+
+})
+```
+
+
+
+
+
+```{r}
+sessionInfo()
+```
