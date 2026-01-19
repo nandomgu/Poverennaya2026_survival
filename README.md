@@ -46,7 +46,7 @@ The code was run in a Docker container running an interactive Rstudio session, w
 ### Preparing the environment
 
 0. clone this repository onto the computer/server where you will run it. 
-1. The main analysis code is under Rmd/survival.Rmd. utility functions are under R/mlutils_setup.R
+1. The main analysis code is under Rmd/survival.Rmd. Utility functions are under R/mlutils_setup.R. 
 2. **Recommended** Install Docker and pull the image cancerbits/dockr:ml2cellR, which contains the relevant setup and Rstudio environment where the code was performed. Alternatively you can recreate the docker image from scratch using the Dockerfile provided in the repository, but only do this if you need to modify something in the session. 
    
    ```docker pull cancerbits/dockr:ml2cellR ```
