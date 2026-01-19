@@ -79,5 +79,15 @@ Congratulations! you should now be inside the session.
 ###Using the code
 #### Overview
 
-The code is divided in 3 parts
+The code is divided in 3 parts: 
+a) install important packages and import data
+b) import relevant gene signatures
+c) format and harmonise each dataset (making sure that all relevant genes are harmonised in name) into 'analysis.list' R lists with all the relevant elements. 
+d) Perform analysis of each dataset (most releavant section)
+
+To this end, section c already calls to caches of the previous sections (including manual reformatting steps that were necessary in each datasets) to make sure the formatting is not overwritten. These caches can be provided upon request. 
+#### Running the code
 7. Open the file Rmd/survival.Rmd and run the first two chunks to a) start rstudio and install all missing packages
+8. **Recommended** obtain the caches for part c and skip this part. Alternatively, Download all datasets from the R2 database. take advantage of the function 'harmonise.analysis', inside mlutils_setup to substitute some columns in the original datasets for the consensus columns in this analysis.
+9. run part d, looping through all the files. 
+10. 
