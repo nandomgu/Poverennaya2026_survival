@@ -90,4 +90,4 @@ To this end, section c already calls to caches of the previous sections (includi
 7. Open the file Rmd/survival.Rmd and run the first two chunks to a) start rstudio and install all missing packages
 8. **Recommended** obtain the caches for part c and skip this part. Alternatively, Download all datasets from the R2 database. take advantage of the function 'harmonise.analysis', inside mlutils_setup to substitute some columns in the original datasets for the consensus columns in this analysis.
 9. run part d, looping through all the files. 
-10. 
+ 
