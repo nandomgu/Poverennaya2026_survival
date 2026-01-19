@@ -44,4 +44,4 @@ During embryonic development, neural crest cells contribute to the formation of 
    ```docker pull cancerbits/dockr:ml2cellR ```
 
 3. Update the first section of the config.yaml. This will be important expose paths of your computer inside the working container when creating it from the image above.
-4.    
+4. Create a new version    
