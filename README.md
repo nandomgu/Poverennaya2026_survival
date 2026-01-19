@@ -38,7 +38,7 @@ During embryonic development, neural crest cells contribute to the formation of 
 
 ### Code Instructions
 
-This code was written by Luis Fernando Montano-Gutierrez. Please cite the above paper and this repository if you use this code. 
+This code was written by Luis Fernando Montano-Gutierrez (2026). Please cite the above paper and this repository if you use this code. 
 ### Overview
 
 The code was run in a Docker container running an interactive Rstudio session, which should be open via a web browser. Following these instructions should minimise issues with portability and package installation, but feel free to open 
