@@ -37,6 +37,8 @@ Irina Poverennaya<sup>1</sup>, Aliia Murtazina<sup>2</sup>, Lei Li<sup>3</sup>, 
 During embryonic development, neural crest cells contribute to the formation of craniofacial structures by differentiating into skeletogenic mesenchyme and neuro-glial lineages. Using Smart-seq2 single-cell transcriptomics, we found that mesenchymal fate commitment correlates with the expression of rRNA-modifying and ribosome assembly factors, rather than structural ribosomal proteins. In particular, EMG1 and NHP2 introduce key post-transcriptional modifications into 18S rRNA - most notably m¹acp³ψ at position U1248 - which requires TSR3 for final maturation. Disruption of either NHP2 or TSR3 in vitro and in vivo perturbed cranial neural crest differentiation, supporting the role of tightly regulated rRNA modification in development. Temporal knockouts of Polr1a and Polr1c at post-migratory stages of neural crest differentiation also resulted in craniofacial malformations. These findings were reinforced by cell type-specific levels of m¹acp³ψ corresponding to specific stages of neural crest cell differentiation. Considering the contribution of neural crest cells to neuroblastoma, we examined patient data and found that elevated ribosomal control and rRNA-modifying proteins are associated with poor prognosis. Complementary experiments in neuroblastoma cell lines revealed a functional role for TSR3 and WDR74 - another member of the ribosomal modification signature - in mesenchymal-like tumor states. Together, our results connect rRNA modifications, ribosomal assembly and neural crest fate decisions, and suggest that ribosomal heterogeneity may influence both normal development and tumor progression.
 
 ### Code Instructions
+
+This code was written by Luis Fernando Montano-Gutierrez. Please cite the above paper and this repository if you use this code. 
 ### Overview
 
 The code was run in a Docker container running an interactive Rstudio session, which should be open via a web browser. Following these instructions should minimise issues with portability and package installation, but feel free to open 
@@ -51,7 +53,7 @@ The code was run in a Docker container running an interactive Rstudio session, w
 #### Before creating the container
 
 3. **Updating the config** open the config.yaml and update:
-- The *_root paths  This will be important expose paths of your computer inside the working container when creating it from the image above.
+- The *_root_host paths  This will be important expose paths of your computer inside the working container when creating it from the image above.
 - the name of your project. this will be important to identify your project among other containers. 
 - The analysis_version. This will be the id for all files linked to your analysis run.
 
@@ -89,5 +91,6 @@ To this end, section c already calls to caches of the previous sections (includi
 #### Running the code
 7. Open the file Rmd/survival.Rmd and run the first two chunks to a) start rstudio and install all missing packages
 8. **Recommended** obtain the caches for part c and skip this part. Alternatively, Download all datasets from the R2 database. take advantage of the function 'harmonise.analysis', inside mlutils_setup to substitute some columns in the original datasets for the consensus columns in this analysis.
-9. run part d, looping through all the files. 
+9. run part d, looping through all the files.
+10. output plots will be located inside whatever directory was assigned as out_root_host in the config, ordered by dataset.
  
